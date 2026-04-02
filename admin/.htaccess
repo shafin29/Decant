@@ -1,0 +1,7 @@
+Options -Indexes
+
+# Prevent direct access to auth.php
+<Files "auth.php">
+    Order Allow,Deny
+    Deny from all
+</Files>
