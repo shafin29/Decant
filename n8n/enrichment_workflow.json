@@ -1,0 +1,633 @@
+{
+  "name": "LinkedIn Lead Enrichment",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "n001",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "fileSelector": "={{ $binary }}",
+        "options": {}
+      },
+      "id": "n002",
+      "name": "Read CSV File",
+      "type": "n8n-nodes-base.readBinaryFile",
+      "typeVersion": 1,
+      "position": [460, 300],
+      "notes": "Upload your CSV file here. It must have columns: email, linkedin_url, first_name, last_name, job_title, company"
+    },
+    {
+      "parameters": {
+        "operation": "fromFile",
+        "binaryPropertyName": "data",
+        "options": {
+          "headerRow": true,
+          "delimiter": ","
+        }
+      },
+      "id": "n003",
+      "name": "Parse CSV",
+      "type": "n8n-nodes-base.spreadsheetFile",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "n004",
+      "name": "Loop Over Leads",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "leads",
+        "filterType": "string",
+        "filterString": "email=eq.{{ $json.email }}&enrichment_status=eq.enriched",
+        "limit": 1
+      },
+      "id": "n005",
+      "name": "Check If Already Enriched",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1120, 300],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.length }}",
+              "operation": "equal",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "n006",
+      "name": "Skip If Enriched",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1340, 300],
+      "notes": "true = not yet enriched (proceed) | false = already enriched (skip)"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "tableId": "leads",
+        "conflictColumns": "email",
+        "fieldsUi": {
+          "fieldValues": [
+            { "fieldId": "email",              "fieldValue": "={{ $('Parse CSV').item.json.email }}" },
+            { "fieldId": "linkedin_url",       "fieldValue": "={{ $('Parse CSV').item.json.linkedin_url }}" },
+            { "fieldId": "first_name",         "fieldValue": "={{ $('Parse CSV').item.json.first_name }}" },
+            { "fieldId": "last_name",          "fieldValue": "={{ $('Parse CSV').item.json.last_name }}" },
+            { "fieldId": "full_name",          "fieldValue": "={{ ($('Parse CSV').item.json.first_name + ' ' + $('Parse CSV').item.json.last_name).trim() }}" },
+            { "fieldId": "original_job_title", "fieldValue": "={{ $('Parse CSV').item.json.job_title }}" },
+            { "fieldId": "original_company",   "fieldValue": "={{ $('Parse CSV').item.json.company }}" },
+            { "fieldId": "enrichment_status",  "fieldValue": "pending" }
+          ]
+        }
+      },
+      "id": "n007",
+      "name": "Upsert Lead (Pending)",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1560, 180],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/VhxlqQXRwhW8H5hNV/runs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "linkedinUrl",
+              "value": "={{ $('Parse CSV').item.json.linkedin_url }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "n008",
+      "name": "Start Apify Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1780, 180],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "APIFY_CREDENTIAL_ID",
+          "name": "Apify API Token"
+        }
+      },
+      "notes": "Credentials: HTTP Header Auth → name=Authorization, value=Bearer YOUR_APIFY_TOKEN"
+    },
+    {
+      "parameters": {
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "id": "n009",
+      "name": "Wait 30s (Actor Startup)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [2000, 180]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.apify.com/v2/actor-runs/{{ $('Start Apify Run').item.json.data.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "n010",
+      "name": "Poll Run Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [2220, 180],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "APIFY_CREDENTIAL_ID",
+          "name": "Apify API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.data.status }}",
+              "operation": "notEqual",
+              "value2": "SUCCEEDED"
+            }
+          ]
+        }
+      },
+      "id": "n011",
+      "name": "Run Finished?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [2440, 180],
+      "notes": "true = still running → wait and retry | false = SUCCEEDED → fetch results"
+    },
+    {
+      "parameters": {
+        "amount": 10,
+        "unit": "seconds"
+      },
+      "id": "n012",
+      "name": "Wait 10s (Retry)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [2660, 80],
+      "notes": "Loops back to Poll Run Status"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.apify.com/v2/actor-runs/{{ $('Start Apify Run').item.json.data.id }}/dataset/items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "n013",
+      "name": "Get Apify Results",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [2660, 280],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "APIFY_CREDENTIAL_ID",
+          "name": "Apify API Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Apify returns an array; grab the first item\nconst items = $input.all();\nif (!items || items.length === 0) throw new Error('Apify returned no results');\n\n// The HTTP Request node returns array items as separate n8n items.\n// We need to access the raw dataset array from the response body.\n// Depending on n8n version, the dataset may be at $input.first().json\n// or spread across multiple items. Handle both cases:\nlet raw;\nif (Array.isArray($input.first().json)) {\n  raw = $input.first().json[0];\n} else {\n  raw = $input.first().json;\n}\n\nif (!raw || !raw.basic_info) {\n  throw new Error('Unexpected Apify response structure: ' + JSON.stringify(raw));\n}\n\nconst basic = raw.basic_info;\n\nconst profile = {\n  headline:               basic.headline              || null,\n  public_identifier:      basic.public_identifier     || null,\n  profile_url:            basic.profile_url           || null,\n  about:                  basic.about                 || null,\n  profile_picture_url:    basic.profile_picture_url   || null,\n  background_picture_url: basic.background_picture_url|| null,\n  location_city:          basic.location?.city        || null,\n  location_country:       basic.location?.country     || null,\n  location_country_code:  basic.location?.country_code|| null,\n  is_premium:             basic.is_premium            ?? null,\n  is_creator:             basic.is_creator            ?? null,\n  open_to_work:           basic.open_to_work          ?? null,\n  follower_count:         basic.follower_count        ?? null,\n  connection_count:       basic.connection_count      ?? null,\n  current_company:        basic.current_company       || null,\n  current_company_urn:    basic.current_company_urn   || null,\n  current_company_url:    basic.current_company_url   || null,\n  urn:                    basic.urn                   || null,\n  top_skills:             basic.top_skills            || [],\n};\n\nconst experience = (raw.experience || []).map(e => ({\n  title:                e.title                     || null,\n  company:              e.company                   || null,\n  company_id:           e.company_id                || null,\n  company_linkedin_url: e.company_linkedin_url      || null,\n  company_logo_url:     e.company_logo_url          || null,\n  description:          e.description               || null,\n  start_year:           e.start_date?.year          ?? null,\n  start_month:          e.start_date?.month         || null,\n  end_year:             e.end_date?.year            ?? null,\n  end_month:            e.end_date?.month           || null,\n  is_current:           e.is_current                ?? false,\n  duration_raw:         e.duration                  || null,\n}));\n\nconst education = (raw.education || []).map(e => ({\n  school:              e.school               || null,\n  school_id:           e.school_id            || null,\n  degree_name:         e.degree_name          || null,\n  field_of_study:      e.field_of_study       || null,\n  description:         e.description          || null,\n  activities:          e.activities           || null,\n  start_year:          e.start_date?.year     ?? null,\n  end_year:            e.end_date?.year       ?? null,\n  school_linkedin_url: e.school_linkedin_url  || null,\n  school_logo_url:     e.school_logo_url      || null,\n}));\n\nreturn [{ json: { profile, experience, education, raw } }];\n"
+      },
+      "id": "n014",
+      "name": "Transform JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2880, 280]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "leads",
+        "filterType": "string",
+        "filterString": "=linkedin_url=eq.{{ $('Parse CSV').item.json.linkedin_url }}",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "raw_data",
+              "fieldValue": "={{ JSON.stringify($json.raw) }}"
+            }
+          ]
+        }
+      },
+      "id": "n015",
+      "name": "Save Raw Data",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [3100, 280],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "tableId": "lead_profiles",
+        "conflictColumns": "lead_id",
+        "fieldsUi": {
+          "fieldValues": [
+            { "fieldId": "lead_id",                "fieldValue": "={{ $('Upsert Lead (Pending)').item.json.id }}" },
+            { "fieldId": "headline",               "fieldValue": "={{ $('Transform JSON').item.json.profile.headline }}" },
+            { "fieldId": "public_identifier",      "fieldValue": "={{ $('Transform JSON').item.json.profile.public_identifier }}" },
+            { "fieldId": "profile_url",            "fieldValue": "={{ $('Transform JSON').item.json.profile.profile_url }}" },
+            { "fieldId": "about",                  "fieldValue": "={{ $('Transform JSON').item.json.profile.about }}" },
+            { "fieldId": "profile_picture_url",    "fieldValue": "={{ $('Transform JSON').item.json.profile.profile_picture_url }}" },
+            { "fieldId": "background_picture_url", "fieldValue": "={{ $('Transform JSON').item.json.profile.background_picture_url }}" },
+            { "fieldId": "location_city",          "fieldValue": "={{ $('Transform JSON').item.json.profile.location_city }}" },
+            { "fieldId": "location_country",       "fieldValue": "={{ $('Transform JSON').item.json.profile.location_country }}" },
+            { "fieldId": "location_country_code",  "fieldValue": "={{ $('Transform JSON').item.json.profile.location_country_code }}" },
+            { "fieldId": "is_premium",             "fieldValue": "={{ $('Transform JSON').item.json.profile.is_premium }}" },
+            { "fieldId": "is_creator",             "fieldValue": "={{ $('Transform JSON').item.json.profile.is_creator }}" },
+            { "fieldId": "open_to_work",           "fieldValue": "={{ $('Transform JSON').item.json.profile.open_to_work }}" },
+            { "fieldId": "follower_count",         "fieldValue": "={{ $('Transform JSON').item.json.profile.follower_count }}" },
+            { "fieldId": "connection_count",       "fieldValue": "={{ $('Transform JSON').item.json.profile.connection_count }}" },
+            { "fieldId": "current_company",        "fieldValue": "={{ $('Transform JSON').item.json.profile.current_company }}" },
+            { "fieldId": "current_company_urn",    "fieldValue": "={{ $('Transform JSON').item.json.profile.current_company_urn }}" },
+            { "fieldId": "current_company_url",    "fieldValue": "={{ $('Transform JSON').item.json.profile.current_company_url }}" },
+            { "fieldId": "urn",                    "fieldValue": "={{ $('Transform JSON').item.json.profile.urn }}" },
+            { "fieldId": "top_skills",             "fieldValue": "={{ JSON.stringify($('Transform JSON').item.json.profile.top_skills) }}" }
+          ]
+        }
+      },
+      "id": "n016",
+      "name": "Upsert Profile",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [3320, 280],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "tableId": "lead_experience",
+        "filterType": "string",
+        "filterString": "=lead_id=eq.{{ $('Upsert Lead (Pending)').item.json.id }}"
+      },
+      "id": "n017",
+      "name": "Clear Old Experience",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [3540, 280],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Expand experience array into individual n8n items\nconst leadId   = $('Upsert Lead (Pending)').item.json.id;\nconst expArray = $('Transform JSON').item.json.experience || [];\nreturn expArray.map(exp => ({ json: { ...exp, lead_id: leadId } }));\n"
+      },
+      "id": "n018",
+      "name": "Expand Experience Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3760, 280]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "n019",
+      "name": "Loop Experience",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [3980, 280]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "tableId": "lead_experience",
+        "fieldsUi": {
+          "fieldValues": [
+            { "fieldId": "lead_id",              "fieldValue": "={{ $json.lead_id }}" },
+            { "fieldId": "title",                "fieldValue": "={{ $json.title }}" },
+            { "fieldId": "company",              "fieldValue": "={{ $json.company }}" },
+            { "fieldId": "company_id",           "fieldValue": "={{ $json.company_id }}" },
+            { "fieldId": "company_linkedin_url", "fieldValue": "={{ $json.company_linkedin_url }}" },
+            { "fieldId": "company_logo_url",     "fieldValue": "={{ $json.company_logo_url }}" },
+            { "fieldId": "description",          "fieldValue": "={{ $json.description }}" },
+            { "fieldId": "start_year",           "fieldValue": "={{ $json.start_year }}" },
+            { "fieldId": "start_month",          "fieldValue": "={{ $json.start_month }}" },
+            { "fieldId": "end_year",             "fieldValue": "={{ $json.end_year }}" },
+            { "fieldId": "end_month",            "fieldValue": "={{ $json.end_month }}" },
+            { "fieldId": "is_current",           "fieldValue": "={{ $json.is_current }}" },
+            { "fieldId": "duration_raw",         "fieldValue": "={{ $json.duration_raw }}" }
+          ]
+        }
+      },
+      "id": "n020",
+      "name": "Insert Experience Row",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [4200, 280],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "tableId": "lead_education",
+        "filterType": "string",
+        "filterString": "=lead_id=eq.{{ $('Upsert Lead (Pending)').item.json.id }}"
+      },
+      "id": "n021",
+      "name": "Clear Old Education",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [4420, 280],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Expand education array into individual n8n items\nconst leadId   = $('Upsert Lead (Pending)').item.json.id;\nconst eduArray = $('Transform JSON').item.json.education || [];\nreturn eduArray.map(edu => ({ json: { ...edu, lead_id: leadId } }));\n"
+      },
+      "id": "n022",
+      "name": "Expand Education Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [4640, 280]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "n023",
+      "name": "Loop Education",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [4860, 280]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "tableId": "lead_education",
+        "fieldsUi": {
+          "fieldValues": [
+            { "fieldId": "lead_id",             "fieldValue": "={{ $json.lead_id }}" },
+            { "fieldId": "school",              "fieldValue": "={{ $json.school }}" },
+            { "fieldId": "school_id",           "fieldValue": "={{ $json.school_id }}" },
+            { "fieldId": "degree_name",         "fieldValue": "={{ $json.degree_name }}" },
+            { "fieldId": "field_of_study",      "fieldValue": "={{ $json.field_of_study }}" },
+            { "fieldId": "description",         "fieldValue": "={{ $json.description }}" },
+            { "fieldId": "activities",          "fieldValue": "={{ $json.activities }}" },
+            { "fieldId": "start_year",          "fieldValue": "={{ $json.start_year }}" },
+            { "fieldId": "end_year",            "fieldValue": "={{ $json.end_year }}" },
+            { "fieldId": "school_linkedin_url", "fieldValue": "={{ $json.school_linkedin_url }}" },
+            { "fieldId": "school_logo_url",     "fieldValue": "={{ $json.school_logo_url }}" }
+          ]
+        }
+      },
+      "id": "n024",
+      "name": "Insert Education Row",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [5080, 280],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "leads",
+        "filterType": "string",
+        "filterString": "=linkedin_url=eq.{{ $('Parse CSV').item.json.linkedin_url }}",
+        "fieldsUi": {
+          "fieldValues": [
+            { "fieldId": "enrichment_status", "fieldValue": "enriched" },
+            { "fieldId": "enriched_at",       "fieldValue": "={{ new Date().toISOString() }}" }
+          ]
+        }
+      },
+      "id": "n025",
+      "name": "Mark Enriched",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [5300, 280],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "leads",
+        "filterType": "string",
+        "filterString": "=linkedin_url=eq.{{ $('Parse CSV').item.json.linkedin_url }}",
+        "fieldsUi": {
+          "fieldValues": [
+            { "fieldId": "enrichment_status", "fieldValue": "failed" }
+          ]
+        }
+      },
+      "id": "n026",
+      "name": "Mark Failed",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [3100, 480],
+      "credentials": {
+        "supabaseApi": {
+          "id": "SUPABASE_CREDENTIAL_ID",
+          "name": "Supabase"
+        }
+      },
+      "notes": "Connected from the Error Trigger below. Catches failures in Apify or DB writes."
+    },
+    {
+      "parameters": {},
+      "id": "n027",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [2880, 480],
+      "notes": "Catches any node failure and routes to Mark Failed"
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [[{ "node": "Read CSV File", "type": "main", "index": 0 }]]
+    },
+    "Read CSV File": {
+      "main": [[{ "node": "Parse CSV", "type": "main", "index": 0 }]]
+    },
+    "Parse CSV": {
+      "main": [[{ "node": "Loop Over Leads", "type": "main", "index": 0 }]]
+    },
+    "Loop Over Leads": {
+      "main": [[{ "node": "Check If Already Enriched", "type": "main", "index": 0 }]]
+    },
+    "Check If Already Enriched": {
+      "main": [[{ "node": "Skip If Enriched", "type": "main", "index": 0 }]]
+    },
+    "Skip If Enriched": {
+      "main": [
+        [{ "node": "Upsert Lead (Pending)", "type": "main", "index": 0 }],
+        [{ "node": "Loop Over Leads",       "type": "main", "index": 0 }]
+      ]
+    },
+    "Upsert Lead (Pending)": {
+      "main": [[{ "node": "Start Apify Run", "type": "main", "index": 0 }]]
+    },
+    "Start Apify Run": {
+      "main": [[{ "node": "Wait 30s (Actor Startup)", "type": "main", "index": 0 }]]
+    },
+    "Wait 30s (Actor Startup)": {
+      "main": [[{ "node": "Poll Run Status", "type": "main", "index": 0 }]]
+    },
+    "Poll Run Status": {
+      "main": [[{ "node": "Run Finished?", "type": "main", "index": 0 }]]
+    },
+    "Run Finished?": {
+      "main": [
+        [{ "node": "Wait 10s (Retry)", "type": "main", "index": 0 }],
+        [{ "node": "Get Apify Results", "type": "main", "index": 0 }]
+      ]
+    },
+    "Wait 10s (Retry)": {
+      "main": [[{ "node": "Poll Run Status", "type": "main", "index": 0 }]]
+    },
+    "Get Apify Results": {
+      "main": [[{ "node": "Transform JSON", "type": "main", "index": 0 }]]
+    },
+    "Transform JSON": {
+      "main": [[{ "node": "Save Raw Data", "type": "main", "index": 0 }]]
+    },
+    "Save Raw Data": {
+      "main": [[{ "node": "Upsert Profile", "type": "main", "index": 0 }]]
+    },
+    "Upsert Profile": {
+      "main": [[{ "node": "Clear Old Experience", "type": "main", "index": 0 }]]
+    },
+    "Clear Old Experience": {
+      "main": [[{ "node": "Expand Experience Items", "type": "main", "index": 0 }]]
+    },
+    "Expand Experience Items": {
+      "main": [[{ "node": "Loop Experience", "type": "main", "index": 0 }]]
+    },
+    "Loop Experience": {
+      "main": [
+        [{ "node": "Insert Experience Row", "type": "main", "index": 0 }],
+        [{ "node": "Clear Old Education",   "type": "main", "index": 0 }]
+      ]
+    },
+    "Insert Experience Row": {
+      "main": [[{ "node": "Loop Experience", "type": "main", "index": 0 }]]
+    },
+    "Clear Old Education": {
+      "main": [[{ "node": "Expand Education Items", "type": "main", "index": 0 }]]
+    },
+    "Expand Education Items": {
+      "main": [[{ "node": "Loop Education", "type": "main", "index": 0 }]]
+    },
+    "Loop Education": {
+      "main": [
+        [{ "node": "Insert Education Row", "type": "main", "index": 0 }],
+        [{ "node": "Mark Enriched",         "type": "main", "index": 0 }]
+      ]
+    },
+    "Insert Education Row": {
+      "main": [[{ "node": "Loop Education", "type": "main", "index": 0 }]]
+    },
+    "Mark Enriched": {
+      "main": [[{ "node": "Loop Over Leads", "type": "main", "index": 0 }]]
+    },
+    "Error Trigger": {
+      "main": [[{ "node": "Mark Failed", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": ""
+  },
+  "pinData": {},
+  "versionId": "1",
+  "triggerCount": 0,
+  "tags": []
+}
