@@ -136,7 +136,7 @@
         "bodyParameters": {
           "parameters": [
             {
-              "name": "linkedinUrl",
+              "name": "username",
               "value": "={{ $('Parse CSV').item.json.linkedin_url }}"
             }
           ]
@@ -154,7 +154,7 @@
           "name": "Apify API Token"
         }
       },
-      "notes": "Credentials: HTTP Header Auth → name=Authorization, value=Bearer YOUR_APIFY_TOKEN"
+      "notes": "Input key is 'username' — accepts full LinkedIn URL, username slug, or URN. Credentials: HTTP Header Auth → name=Authorization, value=Bearer YOUR_APIFY_TOKEN"
     },
     {
       "parameters": {
