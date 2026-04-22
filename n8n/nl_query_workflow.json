@@ -1,0 +1,166 @@
+{
+  "name": "Natural Language Lead Query",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-query",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "q001",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "lead-query",
+      "notes": "Send POST requests here with body: { \"query\": \"your plain English question\" }"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "anthropic-version", "value": "2023-06-01" },
+            { "name": "Content-Type",      "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"claude-sonnet-4-6\",\n  \"max_tokens\": 1024,\n  \"system\": \"You are a PostgreSQL expert. Convert natural language questions into SQL queries against this database schema:\\n\\nTABLE leads:\\n  id uuid, email text, linkedin_url text, full_name text,\\n  enrichment_status text, original_job_title text, original_company text\\n\\nTABLE lead_profiles:\\n  lead_id uuid, headline text, current_company text,\\n  location_city text, location_country text, open_to_work boolean,\\n  follower_count integer, connection_count integer, about text\\n\\nTABLE lead_experience:\\n  lead_id uuid, title text, company text, company_id text,\\n  start_year integer, start_month text, end_year integer, end_month text,\\n  is_current boolean, description text, duration_raw text\\n\\nTABLE lead_education:\\n  lead_id uuid, school text, school_id text, degree_name text,\\n  field_of_study text, start_year integer, end_year integer\\n\\nJoin rules:\\n- lead_profiles joins leads ON lead_profiles.lead_id = leads.id\\n- lead_experience joins leads ON lead_experience.lead_id = leads.id\\n- lead_education joins leads ON lead_education.lead_id = leads.id\\n- Always SELECT leads.id, leads.full_name, leads.email as minimum columns\\n- Company / school name matching: use ILIKE '%name%'\\n- Date range: start_year <= END_YEAR AND (end_year >= START_YEAR OR is_current = true)\\n- \\\"not currently there\\\": add NOT EXISTS (SELECT 1 FROM lead_experience e2 WHERE e2.lead_id = leads.id AND e2.company ILIKE '%name%' AND e2.is_current = true)\\n- Only enriched leads: add WHERE leads.enrichment_status = 'enriched'\\n- Return ONLY the raw SQL query, no explanation, no markdown, no code fences.\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": {{ JSON.stringify($json.body.query) }}\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "q002",
+      "name": "Claude: Generate SQL",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ANTHROPIC_CREDENTIAL_ID",
+          "name": "Anthropic API Key"
+        }
+      },
+      "notes": "Credentials: HTTP Header Auth → name=x-api-key, value=YOUR_ANTHROPIC_API_KEY"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract the SQL string from Claude's response and strip any accidental fences\nconst content = $input.first().json.content;\nif (!content || !content[0] || !content[0].text) {\n  throw new Error('Claude returned empty response: ' + JSON.stringify($input.first().json));\n}\n\nlet sql = content[0].text.trim();\n\n// Strip markdown code fences if Claude included them despite instructions\nsql = sql.replace(/^```[a-zA-Z]*\\n?/gm, '').replace(/```$/gm, '').trim();\n\nif (!sql.toLowerCase().startsWith('select')) {\n  throw new Error('Claude did not return a SELECT query. Got: ' + sql);\n}\n\nreturn [{ json: { sql } }];\n"
+      },
+      "id": "q003",
+      "name": "Extract SQL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/rpc/run_query",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "apikey",       "value": "={{ $env.SUPABASE_SERVICE_KEY }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ sql_query: $json.sql }) }}",
+        "options": {}
+      },
+      "id": "q004",
+      "name": "Run Query on Supabase",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [900, 300],
+      "notes": "Set SUPABASE_URL and SUPABASE_SERVICE_KEY in n8n environment variables (Settings → Variables)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format results as a clean JSON response\nconst results = $input.first().json;\nconst sql     = $('Extract SQL').item.json.sql;\nconst query   = $('Webhook').item.json.body.query;\n\nreturn [{\n  json: {\n    query,\n    sql_generated: sql,\n    count: Array.isArray(results) ? results.length : 0,\n    results: results || []\n  }\n}];\n"
+      },
+      "id": "q005",
+      "name": "Format Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "q006",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: $json.message, query: $('Webhook').item.json.body.query }) }}",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "id": "q007",
+      "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1340, 480]
+    },
+    {
+      "parameters": {},
+      "id": "q008",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [1120, 480]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "Claude: Generate SQL", "type": "main", "index": 0 }]]
+    },
+    "Claude: Generate SQL": {
+      "main": [[{ "node": "Extract SQL", "type": "main", "index": 0 }]]
+    },
+    "Extract SQL": {
+      "main": [[{ "node": "Run Query on Supabase", "type": "main", "index": 0 }]]
+    },
+    "Run Query on Supabase": {
+      "main": [[{ "node": "Format Response", "type": "main", "index": 0 }]]
+    },
+    "Format Response": {
+      "main": [[{ "node": "Webhook Response", "type": "main", "index": 0 }]]
+    },
+    "Error Trigger": {
+      "main": [[{ "node": "Error Response", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": ""
+  },
+  "pinData": {},
+  "versionId": "1",
+  "triggerCount": 0,
+  "tags": []
+}
